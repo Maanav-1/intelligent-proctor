@@ -1,18 +1,43 @@
 # Intelligent Proctor
 
-Intelligent Proctor is a real-time computer vision app that monitors behavior through your webcam. It has two modes: Proctor and Deep Work.
+A real-time computer vision app that watches a webcam feed and flags what breaks concentration or exam rules. A YOLOv8 model I fine-tuned finds phones, books and extra people, while MediaPipe tracks where the person is facing.
 
-**Proctor mode** is designed for exam or test environments. It watches for cheating-related items in the frame, specifically an extra person in the background, a book, a phone, or a student gazing off from the screen(for more than 2 secs). Each detected item is flagged as a violation.
+![Deep Work report with a focus score, a focus-over-time chart, and counts of phone and gaze distractions](docs/report.png)
 
-**Deep Work mode** is for focus sessions. It tracks whether you are looking away from the screen and whether a phone is visible. It gives you a live focus score that updates in real time based on how distracted you are, along with a running tally of distractions as they happen.
+*The report at the end of a Deep Work session, shown with sample data.*
 
-At the end of any session, the app shows a breakdown of every violation or distraction that was detected, along with how many frames each one appeared in. In Deep Work mode, you also get a focus graph showing how your focus held up over the course of the session.
+There is no live demo. [Run it on your own machine](#run-it-locally) with a webcam.
 
-## Model
+## Two modes
 
-The detection runs on a YOLOv8s model fine-tuned on a custom dataset of around 110,000 images.
+| | Proctor | Deep Work |
+|---|---|---|
+| **For** | Exams and tests | Focus sessions |
+| **Flags** | Phone, book, extra person, looking away | Phone, looking away |
+| **Live view** | Running count of violations | Focus score and running count of distractions |
+| **Report** | Each violation, with how many frames it lasted | The same, plus a focus chart and longest streaks |
 
-Dataset: https://universe.roboflow.com/maanavs-workspace/proctor_vision/dataset/1
+## How it works
+
+```mermaid
+flowchart LR
+    Cam["Webcam<br/>(React)"] -->|"JPEG frames over WebSocket"| API["FastAPI"]
+    API --> Pose["MediaPipe + solvePnP<br/>head angle"]
+    API --> Yolo["YOLOv8s<br/>phone, book, extra person"]
+    Pose --> Rules["Behavior rules"]
+    Yolo --> Rules
+    Rules -->|"state, counts, focus score"| Cam
+```
+
+- **It adapts to each person.** The first 3 seconds record how you normally sit, and head angles are measured from that baseline rather than from a perfect front view.
+- **A glance is not a violation.** Turning more than 25° away gives a warning, and only counts after 2 seconds.
+- **Events and frames are counted separately.** A phone held up for 10 seconds is one event across many frames.
+- **It never falls behind.** The browser sends the next frame only after the last one is answered, so a slow computer or connection lowers the frame rate instead of building up delay.
+- **Each class has its own confidence cut-off.** Books need 0.85 and phones 0.4 ([`session_manager.py`](backend/session_manager.py)).
+
+## The model
+
+YOLOv8s, fine-tuned on [11,546 labelled images](https://universe.roboflow.com/maanavs-workspace/proctor_vision/dataset/1) in five classes: book, extra person, laptop, phone and student. The trained weights are in [`backend/best.pt`](backend/best.pt).
 
 | Split | Images |
 |-------|--------|
@@ -20,36 +45,35 @@ Dataset: https://universe.roboflow.com/maanavs-workspace/proctor_vision/dataset/
 | Valid | 447 (4%) |
 | Test  | 473 (4%) |
 
-## Tech Stack
+## Run it locally
 
-- Backend: FastAPI + WebSockets
-- Frontend: React 19 + TypeScript (Vite)
-- Computer Vision: OpenCV + MediaPipe + Ultralytics YOLOv8
-
-## Running Locally
-
-You need Python 3.10+ and Node.js installed.
-
-**1. Start the backend**
+You need Python 3.10 to 3.12, and Node.js 20.19+ or 22.12+.
 
 ```bash
+# Terminal 1: backend, on http://localhost:8000
 cd backend
 pip install -r requirements.txt
 uvicorn main:app --reload
 ```
 
-The backend will be running at `http://localhost:8000`.
-
-**2. Start the frontend**
-
-Open a new terminal from the project root:
-
 ```bash
+# Terminal 2: frontend, on http://localhost:5173
 cd frontend
 npm install
 npm run dev
 ```
 
-The frontend will be available at `http://localhost:5173`.
+Start the backend first. The app connects to it when a session begins.
 
-Make sure the backend is running before you open the app, as it connects over WebSocket on load.
+## Built with
+
+- **Vision:** Ultralytics YOLOv8, MediaPipe Face Mesh, OpenCV
+- **Backend:** FastAPI, WebSockets
+- **Frontend:** React 19, TypeScript, Vite
+
+## Limits
+
+- The backend runs one session at a time. Starting a second one ends the first.
+- Frames are sent to the backend for analysis. The code saves session reports, not video or images.
+- It follows head direction, not eye movement, so a sideways glance without turning the head is missed.
+- A flag is a prompt for a person to review, not proof of cheating.
