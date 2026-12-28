@@ -15,23 +15,23 @@ There is no live demo. [Run it on your own machine](#run-it-locally) with a webc
 | **For** | Exams and tests | Focus sessions |
 | **Flags** | Phone, book, extra person, looking away | Phone, looking away |
 | **Live view** | Running count of violations | Focus score and running count of distractions |
-| **Report** | Each violation, with how many frames it lasted | The same, plus a focus chart and longest streaks |
+| **Report** | For each type of violation, how often it happened and how many frames it covered | The same, plus a focus chart and longest streaks |
 
 ## How it works
 
 ```mermaid
-flowchart LR
-    Cam["Webcam<br/>(React)"] -->|"JPEG frames over WebSocket"| API["FastAPI"]
+flowchart TB
+    App["Browser app (React)<br/>webcam and live view"] -->|"JPEG frames over WebSocket"| API["FastAPI"]
     API --> Pose["MediaPipe + solvePnP<br/>head angle"]
     API --> Yolo["YOLOv8s<br/>phone, book, extra person"]
     Pose --> Rules["Behavior rules"]
     Yolo --> Rules
-    Rules -->|"state, counts, focus score"| Cam
+    Rules -->|"state, counts, focus score"| App
 ```
 
 - **It adapts to each person.** The first 3 seconds record how you normally sit, and head angles are measured from that baseline rather than from a perfect front view.
 - **A glance is not a violation.** Turning more than 25° away gives a warning, and only counts after 2 seconds.
-- **Events and frames are counted separately.** A phone held up for 10 seconds is one event across many frames.
+- **Events and frames are counted separately.** A phone held up for 10 seconds is one event across many frames, as long as the model sees it in each frame.
 - **It never falls behind.** The browser sends the next frame only after the last one is answered, so a slow computer or connection lowers the frame rate instead of building up delay.
 - **Each class has its own confidence cut-off.** Books need 0.85 and phones 0.4 ([`session_manager.py`](backend/session_manager.py)).
 
@@ -74,6 +74,7 @@ Start the backend first. The app connects to it when a session begins.
 ## Limits
 
 - The backend runs one session at a time. Starting a second one ends the first.
-- Frames are sent to the backend for analysis. The code saves session reports, not video or images.
-- It follows head direction, not eye movement, so a sideways glance without turning the head is missed.
+- Frames are sent to the backend for analysis. The code saves session reports, not video or camera images.
+- It follows head direction, not eye movement, so a sideways glance without turning the head is missed. Looking down is not flagged either.
+- If no face is visible, it reports the person as missing and does not check for phones, books or extra people.
 - A flag is a prompt for a person to review, not proof of cheating.
